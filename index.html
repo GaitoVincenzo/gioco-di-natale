@@ -1,0 +1,550 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>La Slitta di Babbo Natale</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; }
+  body {
+    background: linear-gradient(180deg, #0b192c 0%, #1a365d 55%, #2c5282 100%);
+    font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+    overflow: hidden;
+    height: 100dvh;
+    width: 100vw;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    touch-action: none;
+  }
+  #gameContainer {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    max-width: 600px;
+    max-height: 900px;
+    background: linear-gradient(180deg, #091526 0%, #162e4d 60%, #2a4a75 100%);
+    overflow: hidden;
+    box-shadow: 0 0 30px rgba(0,0,0,0.6);
+  }
+  canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+  #hud {
+    position: absolute;
+    top: 12px;
+    left: 12px;
+    right: 12px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    color: #fff;
+    font-weight: bold;
+    font-size: 1.1rem;
+    text-shadow: 0 2px 4px rgba(0,0,0,0.7);
+    pointer-events: none;
+    z-index: 5;
+  }
+  .hud-box {
+    background: rgba(15, 35, 65, 0.7);
+    border: 2px solid rgba(255, 255, 255, 0.35);
+    border-radius: 20px;
+    padding: 6px 14px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    backdrop-filter: blur(4px);
+  }
+  #overlay {
+    position: absolute;
+    inset: 0;
+    background: rgba(9, 21, 38, 0.78);
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    text-align: center;
+    padding: 20px;
+    color: #fff;
+    z-index: 10;
+    backdrop-filter: blur(5px);
+  }
+  #overlay h1 {
+    font-size: 2.2rem;
+    color: #ffd700;
+    text-shadow: 0 4px 10px rgba(200, 0, 0, 0.6);
+    margin-bottom: 12px;
+  }
+  #overlay p {
+    font-size: 1.05rem;
+    max-width: 320px;
+    line-height: 1.5;
+    margin-bottom: 22px;
+    color: #e2e8f0;
+  }
+  #finalStats {
+    font-size: 1.3rem;
+    font-weight: bold;
+    color: #90cdf4;
+    margin-bottom: 20px;
+  }
+  button {
+    background: linear-gradient(180deg, #e53e3e 0%, #9b2c2c 100%);
+    color: #fff;
+    border: 3px solid #ffd700;
+    border-radius: 30px;
+    padding: 14px 36px;
+    font-size: 1.25rem;
+    font-weight: bold;
+    cursor: pointer;
+    box-shadow: 0 6px 16px rgba(0,0,0,0.4);
+    transition: transform 0.15s ease, box-shadow 0.15s ease;
+  }
+  button:hover { transform: scale(1.05); }
+  button:active { transform: scale(0.95); }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div id="gameContainer">
+  <div id="hud">
+    <div class="hud-box">🎁 <span id="score">0</span></div>
+    <div class="hud-box">⏱️ <span id="time">60</span>s</div>
+    <div class="hud-box" id="lives">❤️❤️❤️</div>
+  </div>
+  <canvas id="gameCanvas"></canvas>
+  <div id="overlay">
+    <h1>🎅 Slitta di Natale</h1>
+    <p>Muovi Babbo Natale con <b>mouse</b>, <b>touch</b> o <b>frecce</b>.<br>Acchiappa i regali 🎁 ed evita il carbone 🪨!</p>
+    <div id="finalStats" class="hidden"></div>
+    <button id="startBtn">Inizia!</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('gameCanvas');
+  const ctx = canvas.getContext('2d');
+  const scoreEl = document.getElementById('score');
+  const timeEl = document.getElementById('time');
+  const livesEl = document.getElementById('lives');
+  const overlay = document.getElementById('overlay');
+  const startBtn = document.getElementById('startBtn');
+  const finalStats = document.getElementById('finalStats');
+  const titleEl = overlay.querySelector('h1');
+  const descEl = overlay.querySelector('p');
+
+  let W = 0, H = 0;
+  let playing = false;
+  let score = 0;
+  let lives = 3;
+  let timeLeft = 60;
+  let lastTime = 0;
+  let timerAcc = 0;
+  let spawnTimer = 0;
+  let items = [];
+  let snowflakes = [];
+  let popups = [];
+  let stars = [];
+  let keys = {};
+
+  const player = { x: 0, y: 0, w: 92, h: 46, targetX: 0, speed: 460 };
+
+  function resize() {
+    const rect = canvas.parentElement.getBoundingClientRect();
+    W = canvas.width = Math.max(300, Math.floor(rect.width));
+    H = canvas.height = Math.max(400, Math.floor(rect.height));
+    player.w = Math.min(100, Math.max(76, W * 0.2));
+    player.h = player.w * 0.5;
+    player.y = H - player.h - 48;
+    if (!playing) {
+      player.x = W / 2;
+      player.targetX = W / 2;
+    } else {
+      player.x = Math.max(player.w / 2, Math.min(W - player.w / 2, player.x));
+    }
+    initStars();
+    initSnow();
+  }
+
+  function initStars() {
+    stars = [];
+    for (let i = 0; i < 45; i++) {
+      stars.push({
+        x: Math.random() * W,
+        y: Math.random() * (H * 0.65),
+        r: Math.random() * 1.8 + 0.5,
+        a: Math.random() * Math.PI * 2
+      });
+    }
+  }
+
+  function initSnow() {
+    snowflakes = [];
+    const count = Math.floor(W / 6);
+    for (let i = 0; i < count; i++) {
+      snowflakes.push({
+        x: Math.random() * W,
+        y: Math.random() * H,
+        r: Math.random() * 3 + 1,
+        vy: Math.random() * 45 + 25,
+        vx: (Math.random() - 0.5) * 20
+      });
+    }
+  }
+
+  function updateHUD() {
+    scoreEl.textContent = score;
+    timeEl.textContent = Math.max(0, Math.ceil(timeLeft));
+    livesEl.textContent = lives > 0 ? '❤️'.repeat(lives) : '💔';
+  }
+
+  function startGame() {
+    score = 0;
+    lives = 3;
+    timeLeft = 60;
+    timerAcc = 0;
+    spawnTimer = 0.4;
+    items = [];
+    popups = [];
+    player.x = W / 2;
+    player.targetX = W / 2;
+    playing = true;
+    overlay.classList.add('hidden');
+    finalStats.classList.add('hidden');
+    updateHUD();
+    lastTime = performance.now();
+  }
+
+  function endGame(reason) {
+    playing = false;
+    titleEl.textContent = reason === 'time' ? '🎄 Tempo Scaduto!' : '💥 Oh no! Game Over!';
+    descEl.textContent = score >= 150
+      ? 'Fantastico! Hai salvato il Natale!'
+      : 'Buon lavoro! Riesci a fare ancora meglio?';
+    finalStats.textContent = `Punteggio finale: ${score} 🎁`;
+    finalStats.classList.remove('hidden');
+    startBtn.textContent = 'Ricomincia';
+    overlay.classList.remove('hidden');
+  }
+
+  function spawnItem() {
+    const isCoal = Math.random() < 0.28;
+    const isGold = !isCoal && Math.random() < 0.16;
+    const size = Math.min(44, Math.max(32, W * 0.085));
+    const speedBase = 150 + (60 - timeLeft) * 2.2;
+    items.push({
+      x: Math.random() * (W - size * 1.4) + size * 0.7,
+      y: -size,
+      size,
+      vy: speedBase + Math.random() * 90,
+      rot: (Math.random() - 0.5) * 0.4,
+      vrot: (Math.random() - 0.5) * 1.5,
+      type: isCoal ? 'coal' : (isGold ? 'gold' : 'gift'),
+      color: ['#e53e3e', '#38a169', '#3182ce', '#d53f8c'][Math.floor(Math.random() * 4)]
+    });
+  }
+
+  function addPopup(x, y, text, color) {
+    popups.push({ x, y, text, color, life: 0.9 });
+  }
+
+  function drawBackground(dt, now) {
+    // Moon
+    ctx.save();
+    ctx.fillStyle = '#fefcbf';
+    ctx.shadowColor = '#fefcbf';
+    ctx.shadowBlur = 24;
+    ctx.beginPath();
+    ctx.arc(W * 0.8, H * 0.16, Math.min(36, W * 0.08), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Twinkling stars
+    stars.forEach(s => {
+      const alpha = 0.4 + 0.6 * Math.sin(now * 0.002 + s.a);
+      ctx.fillStyle = `rgba(255,255,255,${alpha})`;
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+      ctx.fill();
+    });
+
+    // Distant snowy hills
+    ctx.fillStyle = '#dce8f7';
+    ctx.beginPath();
+    ctx.moveTo(0, H - 55);
+    ctx.quadraticCurveTo(W * 0.25, H - 105, W * 0.55, H - 62);
+    ctx.quadraticCurveTo(W * 0.8, H - 30, W, H - 75);
+    ctx.lineTo(W, H);
+    ctx.lineTo(0, H);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = '#f7fafc';
+    ctx.beginPath();
+    ctx.moveTo(0, H - 35);
+    ctx.quadraticCurveTo(W * 0.35, H - 65, W * 0.7, H - 35);
+    ctx.quadraticCurveTo(W * 0.9, H - 22, W, H - 40);
+    ctx.lineTo(W, H);
+    ctx.lineTo(0, H);
+    ctx.closePath();
+    ctx.fill();
+
+    // Little pine trees
+    const treePositions = [0.1, 0.2, 0.82, 0.92];
+    treePositions.forEach((p, idx) => {
+      const tx = W * p;
+      const ty = H - (idx % 2 === 0 ? 48 : 38);
+      const th = idx % 2 === 0 ? 38 : 28;
+      ctx.fillStyle = '#1d4d3e';
+      ctx.beginPath();
+      ctx.moveTo(tx, ty - th);
+      ctx.lineTo(tx - th * 0.42, ty);
+      ctx.lineTo(tx + th * 0.42, ty);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#fff';
+      ctx.beginPath();
+      ctx.moveTo(tx, ty - th);
+      ctx.lineTo(tx - th * 0.16, ty - th * 0.62);
+      ctx.lineTo(tx + th * 0.16, ty - th * 0.62);
+      ctx.closePath();
+      ctx.fill();
+    });
+  }
+
+  function drawSantaSleigh(x, y, w, h) {
+    ctx.save();
+    ctx.translate(x, y);
+
+    // Golden runners
+    ctx.strokeStyle = '#ecc94b';
+    ctx.lineWidth = 4;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.48, h * 0.45);
+    ctx.lineTo(w * 0.38, h * 0.45);
+    ctx.quadraticCurveTo(w * 0.56, h * 0.45, w * 0.52, h * 0.15);
+    ctx.stroke();
+
+    // Struts
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.25, h * 0.22); ctx.lineTo(-w * 0.25, h * 0.44);
+    ctx.moveTo(w * 0.2, h * 0.22); ctx.lineTo(w * 0.2, h * 0.44);
+    ctx.stroke();
+
+    // Sack of gifts in back
+    ctx.fillStyle = '#975a16';
+    ctx.beginPath();
+    ctx.ellipse(-w * 0.28, -h * 0.08, w * 0.16, h * 0.28, -0.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Santa body
+    ctx.fillStyle = '#e53e3e';
+    ctx.beginPath();
+    ctx.arc(w * 0.04, -h * 0.05, w * 0.15, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Santa head
+    ctx.fillStyle = '#fbd38d';
+    ctx.beginPath();
+    ctx.arc(w * 0.06, -h * 0.34, w * 0.11, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Beard
+    ctx.fillStyle = '#fff';
+    ctx.beginPath();
+    ctx.arc(w * 0.1, -h * 0.24, w * 0.09, 0, Math.PI);
+    ctx.fill();
+
+    // Hat
+    ctx.fillStyle = '#e53e3e';
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.05, -h * 0.4);
+    ctx.lineTo(w * 0.16, -h * 0.4);
+    ctx.lineTo(-w * 0.06, -h * 0.68);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(-w * 0.06, -h * 0.44, w * 0.24, 6);
+    ctx.beginPath();
+    ctx.arc(-w * 0.06, -h * 0.68, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Sleigh body
+    ctx.fillStyle = '#c53030';
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.45, -h * 0.05);
+    ctx.lineTo(w * 0.38, -h * 0.05);
+    ctx.quadraticCurveTo(w * 0.45, h * 0.28, w * 0.28, h * 0.28);
+    ctx.lineTo(-w * 0.35, h * 0.28);
+    ctx.quadraticCurveTo(-w * 0.48, h * 0.28, -w * 0.45, -h * 0.05);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#ffd700';
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  function drawItem(it) {
+    ctx.save();
+    ctx.translate(it.x, it.y);
+    ctx.rotate(it.rot);
+    const s = it.size;
+    if (it.type === 'coal') {
+      ctx.fillStyle = '#2d3748';
+      ctx.beginPath();
+      ctx.moveTo(-s * 0.42, -s * 0.1);
+      ctx.lineTo(-s * 0.18, -s * 0.42);
+      ctx.lineTo(s * 0.25, -s * 0.36);
+      ctx.lineTo(s * 0.44, s * 0.05);
+      ctx.lineTo(s * 0.2, s * 0.42);
+      ctx.lineTo(-s * 0.32, s * 0.34);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#4a5568';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      // Angry little shine
+      ctx.fillStyle = '#718096';
+      ctx.beginPath();
+      ctx.arc(-s * 0.12, -s * 0.12, s * 0.1, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      const boxCol = it.type === 'gold' ? '#ecc94b' : it.color;
+      const ribCol = it.type === 'gold' ? '#c53030' : '#ffd700';
+      ctx.fillStyle = boxCol;
+      ctx.fillRect(-s * 0.4, -s * 0.4, s * 0.8, s * 0.8);
+      ctx.fillStyle = ribCol;
+      ctx.fillRect(-s * 0.1, -s * 0.4, s * 0.2, s * 0.8);
+      ctx.fillRect(-s * 0.4, -s * 0.1, s * 0.8, s * 0.2);
+      // Bow
+      ctx.strokeStyle = ribCol;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.ellipse(-s * 0.14, -s * 0.46, s * 0.13, s * 0.09, -0.4, 0, Math.PI * 2);
+      ctx.ellipse(s * 0.14, -s * 0.46, s * 0.13, s * 0.09, 0.4, 0, Math.PI * 2);
+      ctx.stroke();
+      if (it.type === 'gold') {
+        ctx.strokeStyle = '#fff';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(-s * 0.42, -s * 0.42, s * 0.84, s * 0.84);
+      }
+    }
+    ctx.restore();
+  }
+
+  function loop(now) {
+    const dt = Math.min(0.05, (now - lastTime) / 1000 || 0.016);
+    lastTime = now;
+
+    ctx.clearRect(0, 0, W, H);
+    drawBackground(dt, now);
+
+    // Update & draw snow
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+    snowflakes.forEach(f => {
+      f.y += f.vy * dt;
+      f.x += f.vx * dt;
+      if (f.y > H) { f.y = -5; f.x = Math.random() * W; }
+      if (f.x < 0) f.x = W;
+      if (f.x > W) f.x = 0;
+      ctx.beginPath();
+      ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+      ctx.fill();
+    });
+
+    if (playing) {
+      timeLeft -= dt;
+      timerAcc += dt;
+      if (timerAcc >= 0.25) { timerAcc = 0; updateHUD(); }
+      if (timeLeft <= 0) { timeLeft = 0; updateHUD(); endGame('time'); }
+
+      // Keyboard movement
+      let move = 0;
+      if (keys['ArrowLeft'] || keys['a'] || keys['A']) move -= 1;
+      if (keys['ArrowRight'] || keys['d'] || keys['D']) move += 1;
+      if (move !== 0) {
+        player.targetX = player.x + move * player.speed * dt;
+      }
+      player.targetX = Math.max(player.w / 2, Math.min(W - player.w / 2, player.targetX));
+      player.x += (player.targetX - player.x) * Math.min(1, dt * 16);
+
+      // Spawning
+      spawnTimer -= dt;
+      if (spawnTimer <= 0) {
+        spawnItem();
+        spawnTimer = Math.max(0.32, 0.82 - (60 - timeLeft) * 0.007);
+      }
+
+      // Items update & collision
+      for (let i = items.length - 1; i >= 0; i--) {
+        const it = items[i];
+        it.y += it.vy * dt;
+        it.rot += it.vrot * dt;
+
+        const dx = Math.abs(it.x - player.x);
+        const dy = Math.abs(it.y - (player.y + player.h * 0.1));
+        if (dx < (player.w * 0.45 + it.size * 0.35) && dy < (player.h * 0.5 + it.size * 0.35)) {
+          if (it.type === 'coal') {
+            lives--;
+            addPopup(it.x, it.y, '-1 ❤️', '#fc8181');
+            updateHUD();
+            if (lives <= 0) { items.splice(i, 1); endGame('lives'); break; }
+          } else {
+            const pts = it.type === 'gold' ? 25 : 10;
+            score += pts;
+            addPopup(it.x, it.y, `+${pts}`, it.type === 'gold' ? '#ffd700' : '#9ae6b4');
+            updateHUD();
+          }
+          items.splice(i, 1);
+          continue;
+        }
+        if (it.y > H + it.size) items.splice(i, 1);
+      }
+    }
+
+    items.forEach(drawItem);
+    drawSantaSleigh(player.x, player.y, player.w, player.h);
+
+    // Popups
+    for (let i = popups.length - 1; i >= 0; i--) {
+      const p = popups[i];
+      p.y -= 55 * dt;
+      p.life -= dt;
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, p.life);
+      ctx.font = 'bold 20px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = p.color;
+      ctx.fillText(p.text, p.x, p.y);
+      ctx.restore();
+      if (p.life <= 0) popups.splice(i, 1);
+    }
+
+    requestAnimationFrame(loop);
+  }
+
+  function setPointer(clientX) {
+    const rect = canvas.getBoundingClientRect();
+    player.targetX = clientX - rect.left;
+  }
+
+  canvas.addEventListener('pointermove', e => { if (playing) setPointer(e.clientX); });
+  canvas.addEventListener('pointerdown', e => { if (playing) setPointer(e.clientX); });
+  window.addEventListener('keydown', e => { keys[e.key] = true; });
+  window.addEventListener('keyup', e => { keys[e.key] = false; });
+  window.addEventListener('resize', resize);
+  startBtn.addEventListener('click', startGame);
+
+  resize();
+  lastTime = performance.now();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
